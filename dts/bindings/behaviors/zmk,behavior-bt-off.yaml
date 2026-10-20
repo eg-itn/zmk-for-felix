@@ -1,0 +1,16 @@
+description: |
+  Toggles a block on a Bluetooth profile. Turning the block on disconnects the
+  profile, and the host is dropped whenever it reconnects until the key is
+  pressed again. The block is saved, so it survives a reboot. Takes the
+  profile index as its parameter.
+
+compatible: "zmk,behavior-bt-off"
+
+include: one_param.yaml
+
+properties:
+  select-profile:
+    type: boolean
+    description: |
+      Instead of toggling the block, unblock the profile and select it. If the
+      profile being left is connected, it is blocked and disconnected.

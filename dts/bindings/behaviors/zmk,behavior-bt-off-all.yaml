@@ -1,0 +1,8 @@
+description: |
+  Blocks and disconnects every Bluetooth profile, e.g. before putting the
+  keyboard away. Not a toggle: select a profile with &bt_sel N to bring it back.
+  The block is saved, so it survives a reboot.
+
+compatible: "zmk,behavior-bt-off-all"
+
+include: zero_param.yaml
