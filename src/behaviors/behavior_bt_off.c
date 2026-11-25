@@ -3,8 +3,15 @@
  *
  * &bt BT_DISC only drops the connection once. ZMK then restarts connectable advertising, so a
  * bonded phone or tablet reconnects right away. &bt_off N toggles a block on profile N: turning it
- * on disconnects the profile, and any later connection from that host is dropped as soon as it
- * is made. Pressing the key again, or switching to profile N, lifts the block.
+ * on disconnects the profile and keeps that host from reconnecting. Pressing the key again, or
+ * switching to profile N, lifts the block.
+ *
+ * ZMK's advertising state is private, so bt_le_adv_start/stop are wrapped at link time (see
+ * CMakeLists.txt) to apply the blocks: no advertising while the active profile is blocked, and an
+ * accept list that leaves out blocked hosts while another profile is blocked. A connection dropped
+ * on arrival is not enough: each retry stalls key input for about 75ms just before it completes.
+ * An open (unpaired) active profile has to accept anyone, so a blocked host can still connect
+ * then and is dropped on arrival.
  *
  * With select-profile set (&bt_sel N), the key instead unblocks profile N and selects it, like
  * &bt BT_SEL N. If the profile being left is connected, it is blocked and disconnected, so only
@@ -22,6 +29,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/logging/log.h>
@@ -59,6 +67,112 @@ static void bt_off_save(void) {
         LOG_ERR("Failed to save blocked profiles: %d", err);
     }
 #endif
+}
+
+int __real_bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *ad,
+                           size_t ad_len, const struct bt_data *sd, size_t sd_len);
+int __real_bt_le_adv_stop(void);
+
+/* ZMK starts and stops advertising from both the BT thread and the system work queue. */
+static K_MUTEX_DEFINE(adv_lock);
+
+/* The advertising ZMK last asked for. ZMK keeps it for the lifetime of the firmware. */
+static bool adv_wanted;
+static struct bt_le_adv_param adv_param;
+static const struct bt_data *adv_ad, *adv_sd;
+static size_t adv_ad_len, adv_sd_len;
+
+/* What the running advertising was set up for, so it only restarts when one of these changes. */
+static int adv_applied_active = -1;
+static atomic_val_t adv_applied_blocked;
+static bool adv_applied_open;
+
+static int bt_off_adv_set_accept_list(void) {
+    int err = bt_le_filter_accept_list_clear();
+
+    for (int i = 0; !err && i < ZMK_BLE_PROFILE_COUNT; i++) {
+        if (!atomic_test_bit(&blocked_profiles, i) && !zmk_ble_profile_is_open(i)) {
+            err = bt_le_filter_accept_list_add(zmk_ble_profile_address(i));
+        }
+    }
+    return err;
+}
+
+/* Restarts ZMK's advertising with the current blocks applied. Call with adv_lock held. */
+static int bt_off_adv_apply(void) {
+    struct bt_le_adv_param param = adv_param;
+
+    adv_applied_active = zmk_ble_active_profile_index();
+    adv_applied_blocked = atomic_get(&blocked_profiles);
+    adv_applied_open = zmk_ble_active_profile_is_open();
+
+    int err = __real_bt_le_adv_stop();
+    if (err) {
+        return err;
+    }
+
+    if (atomic_test_bit(&blocked_profiles, adv_applied_active)) {
+        LOG_DBG("Not advertising, active profile %d is blocked", adv_applied_active);
+        return 0;
+    }
+
+    if (adv_applied_blocked && !adv_applied_open) {
+        err = bt_off_adv_set_accept_list();
+        if (err) {
+            LOG_ERR("Failed to set advertising accept list: %d", err);
+            return err;
+        }
+        param.options |= BT_LE_ADV_OPT_FILTER_CONN;
+    }
+
+    return __real_bt_le_adv_start(&param, adv_ad, adv_ad_len, adv_sd, adv_sd_len);
+}
+
+int __wrap_bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *ad,
+                           size_t ad_len, const struct bt_data *sd, size_t sd_len) {
+    if (param->peer) {
+        return __real_bt_le_adv_start(param, ad, ad_len, sd, sd_len);
+    }
+
+    k_mutex_lock(&adv_lock, K_FOREVER);
+    adv_wanted = true;
+    adv_param = *param;
+    adv_ad = ad;
+    adv_ad_len = ad_len;
+    adv_sd = sd;
+    adv_sd_len = sd_len;
+
+    int err = bt_off_adv_apply();
+    k_mutex_unlock(&adv_lock);
+    return err;
+}
+
+int __wrap_bt_le_adv_stop(void) {
+    k_mutex_lock(&adv_lock, K_FOREVER);
+    adv_wanted = false;
+
+    int err = __real_bt_le_adv_stop();
+    k_mutex_unlock(&adv_lock);
+    return err;
+}
+
+/* ZMK sees no reason to touch advertising when only a block changes, so this does it instead.
+ * The connected check mirrors update_advertising(), since adv_wanted stays set after a connection
+ * ends one-time advertising. */
+static void bt_off_adv_update(void) {
+    k_mutex_lock(&adv_lock, K_FOREVER);
+
+    bool open = zmk_ble_active_profile_is_open();
+
+    if (adv_wanted && (open || !zmk_ble_active_profile_is_connected()) &&
+        (adv_applied_active != zmk_ble_active_profile_index() ||
+         adv_applied_blocked != atomic_get(&blocked_profiles) || adv_applied_open != open)) {
+        int err = bt_off_adv_apply();
+        if (err) {
+            LOG_ERR("Failed to update advertising: %d", err);
+        }
+    }
+    k_mutex_unlock(&adv_lock);
 }
 
 #if IS_ENABLED(CONFIG_SETTINGS)
@@ -131,6 +245,7 @@ static int bt_off_profile_changed_listener(const zmk_event_t *eh) {
             bt_off_save();
         }
     }
+    bt_off_adv_update();
     return ZMK_EV_EVENT_BUBBLE;
 }
 
@@ -189,6 +304,7 @@ static int bt_off_select(uint32_t profile) {
         LOG_DBG("Profile %d blocked by switch to %d", prev, profile);
         zmk_ble_prof_disconnect(prev);
     }
+    bt_off_adv_update();
     return err;
 }
 
@@ -209,6 +325,7 @@ static int on_bt_off_binding_pressed(struct zmk_behavior_binding *binding,
     if (atomic_test_and_clear_bit(&blocked_profiles, profile)) {
         LOG_DBG("Profile %d unblocked", profile);
         bt_off_save();
+        bt_off_adv_update();
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
@@ -217,6 +334,7 @@ static int on_bt_off_binding_pressed(struct zmk_behavior_binding *binding,
     LOG_DBG("Profile %d blocked", profile);
     /* -ENODEV just means the profile is not connected right now. */
     zmk_ble_prof_disconnect(profile);
+    bt_off_adv_update();
     return ZMK_BEHAVIOR_OPAQUE;
 }
 
@@ -255,6 +373,7 @@ static int on_bt_off_all_binding_pressed(struct zmk_behavior_binding *binding,
             zmk_ble_prof_disconnect(i);
         }
     }
+    bt_off_adv_update();
     return ZMK_BEHAVIOR_OPAQUE;
 }
 
