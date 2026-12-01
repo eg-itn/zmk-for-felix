@@ -233,6 +233,33 @@
                 , <&macro_wait_time 10>
                 , <&macro_release &kp N2>;
         };
+    combos {
+        compatible = "zmk,combos";
+
+        /* MO(1) + ; → KANA (누르는 순서 무관) */
+        combo_kana {
+            timeout-ms = <30>;
+            key-positions = <34 61>;
+            bindings = <&kana>;
+            layers = <L0>;
+        };
+
+        /* MO(1) + ' → HNGL */
+        combo_hngl {
+            timeout-ms = <30>;
+            key-positions = <35 61>;
+            bindings = <&hngl>;
+            layers = <L0>;
+        };
+
+        /* MO(1) + / → ROMA */
+        combo_roma {
+            timeout-ms = <30>;
+            key-positions = <48 61>;
+            bindings = <&roma>;
+            layers = <L0>;
+        };
+    };
     };
 
     keymap {
