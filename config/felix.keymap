@@ -275,7 +275,7 @@
  * +------+------+------+------+------+------+------+------+------+------+------+------+------+------+
  * | Shft |   Z  |   X  |   C  |   V  |   B  | MO(4)| Bksp |   N  |   M  |   ,  |   .  |   /  | Shft |
  * +------+------+------+------+------+------+------+------+------+------+------+------+------+------+
- * | Ctrl | Gui  | Alt  | Alt  | MO(3)| Spc  | Spc  | Bksp | Bksp | MO(3)| MO(4)| MO(1)| App  | Ctrl |
+ * | Ctrl | Gui  | Alt  | Alt  | MO(3)| Spc  | MO(2)|      | Bksp | MO(3)| MO(4)| MO(1)| App  | Ctrl |
  * +------+------+------+------+------+------+------+------+------+------+------+------+------+------+
  */
         layer0 {
@@ -285,7 +285,7 @@
 &kp TAB          &kp Q            &kp W            &kp E            &kp R            &kp T                                              &kp Y            &kp U            &kp I            &kp O            &kp P            &kp ENTER
 &lt L2 ESC       &kp A            &kp S            &kp D            &kp F            &kp G                                              &kp H            &kp J            &kp K            &kp L            &kp SEMI         &kp SQT
 &kp LSHFT        &kp Z            &kp X            &kp C            &kp V            &kp B            &mo L4           &kp BSPC         &kp N            &kp M            &kp COMMA        &kp DOT          &kp FSLH         &kp RSHFT
-&kp LCTRL        &kp LGUI         &kp LALT         &kp LALT         &mo L3           &kp SPACE        &kp SPACE        &kp BSPC         &kp BSPC         &mo L3           &mo L4           &mo L1           &kp K_APP        &kp RCTRL
+&kp LCTRL        &kp LGUI         &kp LALT         &kp LALT         &mo L3           &kp SPACE        &mo L2           &none            &kp BSPC         &mo L3           &mo L4           &mo L1           &kp K_APP        &kp RCTRL
             >;
         };
 
